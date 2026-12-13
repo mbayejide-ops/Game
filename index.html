@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Vice Duo 3D - Partner & Car Prototype</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #0d1021; font-family: Arial, sans-serif; color: #fff;
+    }
+    #hud {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none; z-index: 10; gap: 10px;
+    }
+    .panel {
+      background: rgba(15, 20, 40, 0.72); border: 1px solid rgba(255, 110, 199, 0.35);
+      backdrop-filter: blur(6px); border-radius: 12px; padding: 10px 14px; font-size: 13px;
+      line-height: 1.45;
+    }
+    .bar-wrap { width: 140px; height: 8px; background: rgba(255,255,255,0.15); border-radius: 999px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3b8d, #ffb347); transition: width 0.15s; }
+    #status-banner {
+      position: fixed; top: 78px; left: 50%; transform: translateX(-50%);
+      background: rgba(255, 59, 141, 0.9); color: #fff; padding: 6px 16px;
+      border-radius: 999px; font-size: 13px; font-weight: bold; opacity: 0;
+      transition: opacity 0.25s; pointer-events: none; z-index: 12; white-space: nowrap;
+    }
+    #joystick-zone {
+      position: fixed; left: 22px; bottom: 24px; width: 130px; height: 130px;
+      border-radius: 50%; background: rgba(255, 255, 255, 0.08);
+      border: 2px solid rgba(255, 255, 255, 0.22); z-index: 15;
+    }
+    #joystick-knob {
+      position: absolute; left: 50%; top: 50%; width: 52px; height: 52px;
+      margin-left: -26px; margin-top: -26px; border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #ff7eb6, #d91b6a);
+      box-shadow: 0 4px 16px rgba(255, 59, 141, 0.5);
+    }
+    #controls-right {
+      position: fixed; right: 18px; bottom: 22px;
+      display: grid; grid-template-columns: repeat(2, 68px); gap: 10px; z-index: 15;
+    }
+    .btn {
+      width: 68px; height: 68px; border-radius: 50%; border: none;
+      font-weight: bold; font-size: 12px; color: #fff; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; text-align: center;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.4); transition: transform 0.08s, filter 0.15s;
+    }
+    .btn:active { transform: scale(0.92); filter: brightness(1.15); }
+    #btn-drive { background: linear-gradient(135deg, #00c6ff, #0072ff); }
+    #btn-kiss { background: linear-gradient(135deg, #ff5e9c, #ff1e56); }
+    #btn-shoot { background: linear-gradient(135deg, #ff9966, #ff5e62); }
+    #btn-spawn { background: linear-gradient(135deg, #7f53ac, #647dee); }
+    .hint { font-size: 11px; color: #b8c4e6; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="panel">
+      <div><strong>PLAYER HP</strong></div>
+      <div class="bar-wrap"><div id="hp-bar" class="bar-fill"></div></div>
+      <div id="mode-text" style="margin-top:6px; color:#7be0ff;">Mode: Walking with Partner</div>
+      <div class="hint">PC: WASD/Arrows Move · F Car · K Kiss · Space Shoot · E Enemy</div>
+    </div>
+    <div class="panel" style="text-align:right;">
+      <div><strong>PARTNER AI:</strong> <span style="color:#ff85b3;">ACTIVE (Guard + Follow)</span></div>
+      <div><strong>THREATS DEFEATED:</strong> <span id="kills">0</span></div>
+      <div><strong>CAR:</strong> <span id="car-status">Nearby (Cyan/Pink)</span></div>
+    </div>
+  </div>
+
+  <div id="status-banner">Kissing Partner! 💕</div>
+
+  <div id="joystick-zone">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <div id="controls-right">
+    <button id="btn-drive" class="btn">CAR<br/>IN/OUT</button>
+    <button id="btn-kiss" class="btn">KISS<br/>💕</button>
+    <button id="btn-shoot" class="btn">SHOOT<br/>🔫</button>
+    <button id="btn-spawn" class="btn">+ENEMY<br/>🚨</button>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script>
+    // --- SCENE, CAMERA, RENDERER ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x161938);
+    scene.fog = new THREE.FogExp2(0x161938, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 300);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // --- LIGHTING (Neon Sunset Vice Vibe) ---
+    const ambient = new THREE.AmbientLight(0x9ab0ff, 0.75);
+    scene.add(ambient);
+
+    const dirLight = new THREE.DirectionalLight(0xffb4d2, 1.35);
+    dirLight.position.set(35, 55, 25);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 5;
+    dirLight.shadow.camera.far = 160;
+    const d = 65;
+    dirLight.shadow.camera.left = -d; dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d; dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // --- GROUND & CITY BLOCKS ---
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({ color: 0x22263b, roughness: 0.85 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Road stripes
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0x332200 });
+    for (let i = -90; i <= 90; i += 12) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 5), roadMat);
+      stripe.position.set(0, 0.03, i);
+      scene.add(stripe);
+    }
+
+    // Buildings around perimeter & blocks
+    const buildingColors = [0x2b2d42, 0x3a2e4d, 0x1f364d, 0x43283d];
+    const neonColors = [0xff4da6, 0x00f5d4, 0x9b5de5, 0xf15bb5];
+    const obstacles = [];
+
+    function createBuilding(x, z, w, h, dBox) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: buildingColors[Math.floor(Math.random() * buildingColors.length)],
+        roughness: 0.6
+      });
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, dBox), mat);
+      b.position.set(x, h / 2, z);
+      b.castShadow = true;
+      b.receiveShadow = true;
+      scene.add(b);
+
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.15, 0.35, dBox + 0.15),
+        new THREE.MeshBasicMaterial({ color: neonColors[Math.floor(Math.random() * neonColors.length)] })
+      );
+      strip.position.set(x, h - 1.2, z);
+      scene.add(strip);
+
+      obstacles.push({ x, z, halfW: w / 2 + 0.8, halfD: dBox / 2 + 0.8 });
+    }
+
+    const buildingSpots = [
+      [-24, -24, 14, 20, 14], [24, -24, 15, 26, 13],
+      [-26, 22, 13, 16, 15],  [25, 24, 16, 22, 14],
+      [-55, 0, 14, 28, 18],   [55, 0, 14, 24, 18],
+      [0, -55, 18, 22, 14],   [0, 55, 18, 25, 14]
+    ];
+    buildingSpots.forEach(s => createBuilding(...s));
+
+    // --- CHARACTER BUILDER ---
+    function createCharacter(shirtColor, hairColor, scale = 1) {
+      const group = new THREE.Group();
+
+      const torso = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9 * scale, 1.3 * scale, 0.55 * scale),
+        new THREE.MeshStandardMaterial({ color: shirtColor })
+      );
+      torso.position.y = 1.45 * scale;
+      torso.castShadow = true;
+      group.add(torso);
+
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.72 * scale, 0.72 * scale, 0.72 * scale),
+        new THREE.MeshStandardMaterial({ color: 0xf3c6a5 })
+      );
+      head.position.y = 2.5 * scale;
+      head.castShadow = true;
+      group.add(head);
+
+      const hair = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76 * scale, 0.32 * scale, 0.78 * scale),
+        new THREE.MeshStandardMaterial({ color: hairColor })
+      );
+      hair.position.y = 2.9 * scale;
+      group.add(hair);
+
+      const leftLeg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.35 * scale, 0.85 * scale, 0.38 * scale),
+        new THREE.MeshStandardMaterial({ color: 0x1d2d44 })
+      );
+      leftLeg.position.set(-0.22 * scale, 0.42 * scale, 0);
+      leftLeg.castShadow = true;
+      group.add(leftLeg);
+
+      const rightLeg = leftLeg.clone();
+      rightLeg.position.x = 0.22 * scale;
+      group.add(rightLeg);
+
+      return { group, leftLeg, rightLeg, walkPhase: 0 };
+    }
+
+    const player = createCharacter(0x2ec4b6, 0x2b1d14, 1.02);
+    player.group.position.set(0, 0, 6);
+    scene.add(player.group);
+
+    const partner = createCharacter(0xff4d8d, 0x3d1c10, 0.94);
+    partner.group.position.set(2.2, 0, 6.5);
+    scene.add(partner.group);
+
+    // --- DRIVABLE CAR ---
+    const carGroup = new THREE.Group();
+    const carBody = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.0, 4.8),
+      new THREE.MeshStandardMaterial({ color: 0xff2a85, metalness: 0.4, roughness: 0.3 })
+    );
+    carBody.position.y = 0.85;
+    carBody.castShadow = true;
+    carGroup.add(carBody);
+
+    const carCabin = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 0.75, 2.3),
+      new THREE.MeshStandardMaterial({ color: 0x8ecae6, metalness: 0.2, roughness: 0.15 })
+    );
+    carCabin.position.set(0, 1.65, -0.2);
+    carCabin.castShadow = true;
+    carGroup.add(carCabin);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.35, 16);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+    const wheelPositions = [[-1.35, 0.5, 1.5], [1.35, 0.5, 1.5], [-1.35, 0.5, -1.5], [1.35, 0.5, -1.5]];
+    wheelPositions.forEach(p => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(...p);
+      w.castShadow = true;
+      carGroup.add(w);
+    });
+
+    carGroup.position.set(6, 0, 0);
+    scene.add(carGroup);
+
+    // --- GAME STATE ---
+    let playerHp = 100;
+    let kills = 0;
+    let inCar = false;
+    let carSpeed = 0;
+    let carSteer = 0;
+    let kissCooldown = 0;
+    let shootCooldown = 0;
+    let partnerAttackCooldown = 0;
+
+    const enemies = [];
+    const projectiles = [];
+    const heartParticles = [];
+
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      keys[e.code] = true;
+      if (e.code === 'KeyF') toggleCar();
+      if (e.code === 'KeyK') triggerKiss();
+      if (e.code === 'Space') { e.preventDefault(); playerShoot(); }
+      if (e.code === 'KeyE') spawnEnemy();
+    });
+    window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+    // --- VIRTUAL JOYSTICK ---
+    const joyZone = document.getElementById('joystick-zone');
+    const joyKnob = document.getElementById('joystick-knob');
+    let joyActive = false;
+    let joyVec = { x: 0, y: 0 };
+    const maxJoyRadius = 42;
+
+    function updateJoystick(clientX, clientY) {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxJoyRadius) {
+        dx = (dx / dist) * maxJoyRadius;
+        dy = (dy / dist) * maxJoyRadius;
+      }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      joyVec.x = dx / maxJoyRadius;
+      joyVec.y = dy / maxJoyRadius;
+    }
+
+    joyZone.addEventListener('pointerdown', e => {
+      joyActive = true;
+      joyZone.setPointerCapture(e.pointerId);
+      updateJoystick(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener('pointermove', e => {
+      if (!joyActive) return;
+      updateJoystick(e.clientX, e.clientY);
+    });
+    function resetJoystick() {
+      joyActive = false;
+      joyVec.x = 0;
+      joyVec.y = 0;
+      joyKnob.style.transform = `translate(0px, 0px)`;
+    }
+    joyZone.addEventListener('pointerup', resetJoystick);
+    joyZone.addEventListener('pointercancel', resetJoystick);
+
+    // --- UI ACTIONS ---
+    function showBanner(msg, color = 'rgba(255, 59, 141, 0.92)') {
+      const banner = document.getElementById('status-banner');
+      banner.textContent = msg;
+      banner.style.background = color;
+      banner.style.opacity = '1';
+      clearTimeout(showBanner._t);
+      showBanner._t = setTimeout(() => { banner.style.opacity = '0'; }, 1500);
+    }
+
+    function toggleCar() {
+      if (!inCar) {
+        const dist = player.group.position.distanceTo(carGroup.position);
+        if (dist < 6.5) {
+          inCar = true;
+          document.getElementById('mode-text').textContent = 'Mode: Driving with Partner';
+          showBanner('Entered Car! Partner hopped in 🚗💕', 'rgba(0, 114, 255, 0.92)');
+        } else {
+          showBanner('Move closer to the pink car!', 'rgba(40, 45, 70, 0.92)');
+        }
+      } else {
+        inCar = false;
+        carSpeed = 0;
+        const side = new THREE.Vector3(-3.2, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), carGroup.rotation.y);
+        player.group.position.copy(carGroup.position).add(side);
+        player.group.position.y = 0;
+        partner.group.position.copy(carGroup.position).add(side).add(new THREE.Vector3(0, 0, 1.5));
+        partner.group.position.y = 0;
+        document.getElementById('mode-text').textContent = 'Mode: Walking with Partner';
+        showBanner('Exited Car');
+      }
+    }
+
+    function spawnHearts(pos) {
+      const heartMat = new THREE.MeshBasicMaterial({ color: 0xff4d8d });
+      for (let i = 0; i < 10; i++) {
+        const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), heartMat);
+        m.position.copy(pos).add(new THREE.Vector3(
+          (Math.random() - 0.5) * 1.4,
+          2.6 + Math.random() * 0.8,
+          (Math.random() - 0.5) * 1.4
+        ));
+        scene.add(m);
+        heartParticles.push({ mesh: m, vy: 1.5 + Math.random() * 1.5, life: 1.0 });
+      }
+    }
+
+    function triggerKiss() {
+      if (inCar) {
+        showBanner('Exit car first to kiss partner 💕');
+        return;
+      }
+      if (kissCooldown > 0) return;
+      kissCooldown = 1.2;
+
+      // Bring partner right next to player and face each other
+      const dir = new THREE.Vector3().subVectors(player.group.position, partner.group.position);
+      const dist = dir.length();
+      if (dist > 2.2) {
+        const target = player.group.position.clone().add(new THREE.Vector3(Math.sin(player.group.rotation.y) * 1.3, 0, Math.cos(player.group.rotation.y) * 1.3));
+        partner.group.position.lerp(target, 0.75);
+      }
+      player.group.lookAt(partner.group.position.x, player.group.position.y, partner.group.position.z);
+      partner.group.lookAt(player.group.position.x, partner.group.position.y, player.group.position.z);
+
+      spawnHearts(player.group.position);
+      showBanner('Kissed Partner! 💕', 'rgba(255, 45, 125, 0.95)');
+    }
+
+    function spawnProjectile(originPos, direction, fromPartner = false) {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 8, 8),
+        new THREE.MeshBasicMaterial({ color: fromPartner ? 0xff70a6 : 0x00f5d4 })
+      );
+      mesh.position.copy(originPos).add(new THREE.Vector3(0, 1.6, 0));
+      scene.add(mesh);
+      projectiles.push({
+        mesh,
+        vel: direction.clone().normalize().multiplyScalar(36),
+        fromPartner,
+        life: 1.4
+      });
+    }
+
+    function playerShoot() {
+      if (inCar || shootCooldown > 0) return;
+      shootCooldown = 0.25;
+      const forward = new THREE.Vector3(Math.sin(player.group.rotation.y), 0, Math.cos(player.group.rotation.y));
+      spawnProjectile(player.group.position, forward, false);
+    }
+
+    function spawnEnemy() {
+      const e = createCharacter(0xd90429, 0x111111, 1.0);
+      const angle = Math.random() * Math.PI * 2;
+      const r = 18 + Math.random() * 14;
+      e.group.position.set(
+        player.group.position.x + Math.cos(angle) * r,
+        0,
+        player.group.position.z + Math.sin(angle) * r
+      );
+      scene.add(e.group);
+      enemies.push({ char: e, hp: 60, attackTimer: 1.0 });
+      showBanner('Enemy spawned! Partner will defend you ⚔️', 'rgba(217, 4, 41, 0.92)');
+    }
+
+    document.getElementById('btn-drive').addEventListener('click', toggleCar);
+    document.getElementById('btn-kiss').addEventListener('click', triggerKiss);
+    document.getElementById('btn-shoot').addEventListener('click', playerShoot);
+    document.getElementById('btn-spawn').addEventListener('click', spawnEnemy);
+
+    // Spawn 2 initial enemies so defense AI can be seen right away
+    spawnEnemy();
+    spawnEnemy();
+
+    function resolveObstacleCollision(pos, radius = 0.8) {
+      pos.x = Math.max(-95, Math.min(95, pos.x));
+      pos.z = Math.max(-95, Math.min(95, pos.z));
+      for (const ob of obstacles) {
+        const dx = pos.x - ob.x;
+        const dz = pos.z - ob.z;
+        const px = ob.halfW + radius - Math.abs(dx);
+        const pz = ob.halfD + radius - Math.abs(dz);
+        if (px > 0 && pz > 0) {
+          if (px < pz) {
+            pos.x += dx >= 0 ? px : -px;
+          } else {
+            pos.z += dz >= 0 ? pz : -pz;
+          }
+        }
+      }
+    }
+
+    function animateWalk(charObj, moving, dt) {
+      if (moving) {
+        charObj.walkPhase += dt * 11;
+        charObj.leftLeg.rotation.x = Math.sin(charObj.walkPhase) * 0.65;
+        charObj.rightLeg.rotation.x = -Math.sin(charObj.walkPhase) * 0.65;
+      } else {
+        charObj.leftLeg.rotation.x *= 0.8;
+        charObj.rightLeg.rotation.x *= 0.8;
+      }
+    }
+
+    // --- MAIN LOOP ---
+    let lastTime = performance.now();
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      kissCooldown = Math.max(0, kissCooldown - dt);
+      shootCooldown = Math.max(0, shootCooldown - dt);
+      partnerAttackCooldown = Math.max(0, partnerAttackCooldown - dt);
+
+      // Input vector
+      let ix = joyVec.x;
+      let iz = joyVec.y;
+      if (keys['KeyA'] || keys['ArrowLeft']) ix -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) ix += 1;
+      if (keys['KeyW'] || keys['ArrowUp']) iz -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) iz += 1;
+      const inputLen = Math.hypot(ix, iz);
+      if (inputLen > 1) { ix /= inputLen; iz /= inputLen; }
+
+      if (!inCar) {
+        const moveSpeed = 9.5;
+        let moving = false;
+        if (inputLen > 0.08) {
+          // Camera-relative horizontal movement
+          const moveVec = new THREE.Vector3(ix, 0, iz).normalize();
+          player.group.position.addScaledVector(moveVec, moveSpeed * dt);
+          const targetAngle = Math.atan2(moveVec.x, moveVec.z);
+          player.group.rotation.y = targetAngle;
+          moving = true;
+        }
+        resolveObstacleCollision(player.group.position, 0.75);
+        animateWalk(player, moving, dt);
+
+        // Partner AI: Attack nearby enemies threatening player, else follow beside/behind
+        let nearestEnemy = null;
+        let nearestDist = 18;
+        for (const en of enemies) {
+          const d = en.char.group.position.distanceTo(player.group.position);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestEnemy = en;
+          }
+        }
+
+        if (nearestEnemy) {
+          const toEnemy = new THREE.Vector3().subVectors(nearestEnemy.char.group.position, partner.group.position);
+          const distToEn = toEnemy.length();
+          partner.group.lookAt(nearestEnemy.char.group.position.x, partner.group.position.y, nearestEnemy.char.group.position.z);
+
+          if (distToEn > 5.5) {
+            toEnemy.y = 0;
+            toEnemy.normalize();
+            partner.group.position.addScaledVector(toEnemy, 8.8 * dt);
+            animateWalk(partner, true, dt);
+          } else {
+            animateWalk(partner, false, dt);
+          }
+
+          if (partnerAttackCooldown <= 0 && distToEn < 15) {
+            partnerAttackCooldown = 0.45;
+            spawnProjectile(partner.group.position, toEnemy, true);
+          }
+        } else {
+          // Follow beside & slightly behind player
+          const sideOffset = new THREE.Vector3(-1.8, 0, -1.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.group.rotation.y);
+          const desiredPos = player.group.position.clone().add(sideOffset);
+          const toDesired = new THREE.Vector3().subVectors(desiredPos, partner.group.position);
+          const d = toDesired.length();
+          if (d > 0.45) {
+            toDesired.y = 0;
+            toDesired.normalize();
+            const speed = Math.min(13, Math.max(6, d * 3.2));
+            partner.group.position.addScaledVector(toDesired, speed * dt);
+            partner.group.rotation.y = Math.atan2(toDesired.x, toDesired.z);
+            animateWalk(partner, true, dt);
+          } else {
+            animateWalk(partner, false, dt);
+          }
+        }
+        resolveObstacleCollision(partner.group.position, 0.65);
+
+        // Third-person camera follow
+        const camDesired = player.group.position.clone().add(new THREE.Vector3(0, 10.5, 13.5));
+        camera.position.lerp(camDesired, 0.1);
+        camera.lookAt(player.group.position.x, 1.5, player.group.position.z);
+      } else {
+        // Driving car
+        const accel = -iz * 26;
+        carSpeed += accel * dt;
+        carSpeed *= Math.pow(0.25, dt);
+        carSpeed = Math.max(-14, Math.min(28, carSpeed));
+
+        if (Math.abs(carSpeed) > 0.3) {
+          const turnDir = carSpeed >= 0 ? -1 : 1;
+          carSteer = -ix * 2.2 * turnDir;
+          carGroup.rotation.y += carSteer * dt;
+        }
+
+        const forward = new THREE.Vector3(Math.sin(carGroup.rotation.y), 0, Math.cos(carGroup.rotation.y));
+        carGroup.position.addScaledVector(forward, carSpeed * dt);
+        resolveObstacleCollision(carGroup.position, 2.3);
+
+        // Place player & partner inside car
+        player.group.position.copy(carGroup.position).add(new THREE.Vector3(-0.55, 0.5, 0.1).applyAxisAngle(new THREE.Vector3(0, 1, 0), carGroup.rotation.y));
+        player.group.rotation.y = carGroup.rotation.y;
+
+        partner.group.position.copy(carGroup.position).add(new THREE.Vector3(0.55, 0.5, 0.1).applyAxisAngle(new THREE.Vector3(0, 1, 0), carGroup.rotation.y));
+        partner.group.rotation.y = carGroup.rotation.y;
+
+        // Car follow camera
+        const backOffset = forward.clone().multiplyScalar(-12).add(new THREE.Vector3(0, 7.5, 0));
+        const camDesired = carGroup.position.clone().add(backOffset);
+        camera.position.lerp(camDesired, 0.12);
+        camera.lookAt(carGroup.position.x, 1.5, carGroup.position.z);
+      }
+
+      // Enemies AI: Chase player and shoot
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const en = enemies[i];
+        const toPlayer = new THREE.Vector3().subVectors(player.group.position, en.char.group.position);
+        const dist = toPlayer.length();
+        en.char.group.lookAt(player.group.position.x, en.char.group.position.y, player.group.position.z);
+
+        if (dist > 6.5) {
+          toPlayer.y = 0;
+          toPlayer.normalize();
+          en.char.group.position.addScaledVector(toPlayer, 5.2 * dt);
+          animateWalk(en.char, true, dt);
+        } else {
+          animateWalk(en.char, false, dt);
+        }
+        resolveObstacleCollision(en.char.group.position, 0.7);
+
+        en.attackTimer -= dt;
+        if (en.attackTimer <= 0 && dist < 17) {
+          en.attackTimer = 1.6;
+          // Enemy shoots toward player; partner rushes in to intercept/attack
+          const shotDir = new THREE.Vector3().subVectors(player.group.position, en.char.group.position);
+          const mesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.18, 8, 8),
+            new THREE.MeshBasicMaterial({ color: 0xff3b30 })
+          );
+          mesh.position.copy(en.char.group.position).add(new THREE.Vector3(0, 1.6, 0));
+          scene.add(mesh);
+          projectiles.push({
+            mesh,
+            vel: shotDir.normalize().multiplyScalar(18),
+            fromEnemy: true,
+            life: 1.8
+          });
+        }
+      }
+
+      // Projectiles update
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i];
+        p.life -= dt;
+        p.mesh.position.addScaledVector(p.vel, dt);
+
+        let hit = false;
+        if (p.fromEnemy) {
+          if (p.mesh.position.distanceTo(player.group.position.clone().add(new THREE.Vector3(0, 1.5, 0))) < 1.1 && !inCar) {
+            playerHp = Math.max(0, playerHp - 6);
+            document.getElementById('hp-bar').style.width = playerHp + '%';
+            hit = true;
+            if (playerHp <= 0) {
+              playerHp = 100;
+              document.getElementById('hp-bar').style.width = '100%';
+              showBanner('Player revived by Partner! 💕');
+            }
+          }
+        } else {
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            const en = enemies[j];
+            if (p.mesh.position.distanceTo(en.char.group.position.clone().add(new THREE.Vector3(0, 1.5, 0))) < 1.35) {
+              en.hp -= 30;
+              hit = true;
+              if (en.hp <= 0) {
+                scene.remove(en.char.group);
+                enemies.splice(j, 1);
+                kills++;
+                document.getElementById('kills').textContent = kills;
+              }
+              break;
+            }
+          }
+        }
+
+        if (hit || p.life <= 0) {
+          scene.remove(p.mesh);
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // Kiss hearts update
+      for (let i = heartParticles.length - 1; i >= 0; i--) {
+        const h = heartParticles[i];
+        h.life -= dt;
+        h.mesh.position.y += h.vy * dt;
+        h.mesh.rotation.y += 4 * dt;
+        if (h.life <= 0) {
+          scene.remove(h.mesh);
+          heartParticles.splice(i, 1);
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(loop);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+  </html>
